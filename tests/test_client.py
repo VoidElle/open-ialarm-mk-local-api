@@ -106,7 +106,10 @@ class TestIAlarmMkClient(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, [(event, loop)])
 
     async def test_async_unsolicited_callback_failure_is_logged(self):
+        started = asyncio.Event()
+
         async def callback(event):
+            started.set()
             raise RuntimeError("consumer failed")
 
         client = IAlarmMkClient(
@@ -116,10 +119,10 @@ class TestIAlarmMkClient(unittest.IsolatedAsyncioTestCase):
         client._event_loop = asyncio.get_running_loop()
         with self.assertLogs("open_ialarm_mk_local_api.ialarmmk_client", level="ERROR") as logs:
             await asyncio.to_thread(client._dispatch_unsolicited, {})
-            # Drain the scheduled invocation and its completion callback.
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
+            # Wait for the callback to run and its done-callback to release the task.
+            async with asyncio.timeout(1):
+                while not started.is_set() or client._unsolicited_tasks:
+                    await asyncio.sleep(0)
         self.assertIn("Unsolicited event callback failed", "\n".join(logs.output))
         self.assertFalse(client._unsolicited_tasks)
 
